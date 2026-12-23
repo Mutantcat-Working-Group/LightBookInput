@@ -241,7 +241,8 @@ jobs:
             "$RUNNER_TEMP/checksum-sha1-linux.txt" --clobber
 
   # 三个平台的片段分别合成 SHA256SUMS、checksum-md5.txt、checksum-sha1.txt（与 finish-release.sh 同一格式）。
-  # 只下载片段、不下载安装包本身，所以不用 checkout。
+  # 只下载片段、不下载安装包本身，所以不用 checkout。片段保留在 Release 上：
+  # 删掉后若只重跑某个平台的失败 job，再次运行本 job 只会拿到被重跑平台的片段，汇总文件就会缺其他平台。
   checksums:
     needs: [prepare, macos, windows, linux]
     if: ${{ !cancelled() && needs.prepare.result == 'success' && !contains(needs.*.result, 'failure') }}
@@ -267,6 +268,3 @@ jobs:
             "$work/SHA256SUMS" \
             "$work/checksum-md5.txt" \
             "$work/checksum-sha1.txt" --clobber
-          for fragment in "$work"/SHA256SUMS-* "$work"/checksum-md5-* "$work"/checksum-sha1-*; do
-            gh release delete-asset "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" "$(basename "$fragment")" --yes
-          done
