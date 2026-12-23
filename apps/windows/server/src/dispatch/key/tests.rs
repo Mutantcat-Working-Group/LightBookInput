@@ -192,3 +192,67 @@ fn programmer_arrow_keys_move_the_gloss_cursor_and_commit_the_selected_sense() {
     );
     assert!(after.is_empty());
 }
+
+/// 每页 9 个时 `0` 不是候选键：程序员模式应当退出，并把 `0` 当普通字符上屏。
+#[test]
+fn programmer_zero_falls_through_when_page_size_is_nine() {
+    let normal = KeyModifiers::default();
+    let mut engine = Engine::new(Dictionary::parse("你\tni\t100\n好\thao\t90\n").unwrap());
+    engine.set_english_glossary(EnglishGlossary::parse("你好\thello\n").unwrap());
+    let mut router = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            ..Default::default()
+        },
+    );
+    router.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    compose(&mut router, "nihao", normal);
+    key(&mut router, 0xC0, None, normal);
+    let (outcome, commit, frame) = key(&mut router, 0x30, Some('0'), normal);
+    assert_eq!((outcome, commit.as_deref()), (KeyOutcome::Consumed, None));
+    let preedit: String = frame
+        .preedit
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect();
+    assert!(preedit.ends_with('0'), "{preedit}");
+    assert!(!router.programmer);
+}
+
+/// 每页 10 个时 `0` 是第 10 格：程序员模式里上屏该候选的英文释义。
+#[test]
+fn programmer_zero_selects_the_tenth_gloss_when_page_size_is_ten() {
+    let normal = KeyModifiers::default();
+    let mut engine = Engine::new(
+        Dictionary::parse(
+            "一\tshi\t10000\n二\tshi\t9000\n三\tshi\t8000\n四\tshi\t7000\n五\tshi\t6000\n六\tshi\t5000\n七\tshi\t4000\n八\tshi\t3000\n九\tshi\t2000\n十\tshi\t1000\n",
+        )
+        .unwrap(),
+    );
+    engine.set_english_glossary(EnglishGlossary::parse("十\tten\n").unwrap());
+    let mut router = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 10,
+            ..Default::default()
+        },
+    );
+    router.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    compose(&mut router, "shi", normal);
+    key(&mut router, 0xC0, None, normal);
+    let (outcome, commit, after) = key(&mut router, 0x30, Some('0'), normal);
+    assert_eq!(
+        (outcome, commit.as_deref()),
+        (KeyOutcome::Consumed, Some("ten"))
+    );
+    assert!(after.is_empty());
+}

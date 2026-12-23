@@ -12,6 +12,7 @@ impl Router {
     ///
     /// 按下 `~` 进模式（只在组句中进：没有候选时它还是原来的标点键），再按一次、Esc、或按了别的键退出；
     /// 模式里方向键切换高亮候选的第二行释义光标（四条方向一致，多条时循环），`1`-`9` 上屏对应候选
+    /// （每页调到 10 个时 `0` 上屏第 10 个）
     /// 当前选中的英文，空格上屏高亮候选的英文。
     pub(super) fn apply_programmer(&mut self, event: &KeyEvent) -> Option<Effect> {
         // Esc：模式开着时只用来退出，不当作普通退格 / 清缓冲
@@ -51,7 +52,9 @@ impl Router {
         if event.virtual_key == codes::SPACE {
             return Some(self.commit_english(1));
         }
-        if let Some(digit) = codes::digit(event) {
+        if let Some(digit) = codes::digit(event)
+            && digit <= self.config.page_size
+        {
             return Some(self.commit_english(digit));
         }
         // 方向键统一驱动第二行释义光标：不管当前候选有几条翻译，都把选中的那条画上光标；
