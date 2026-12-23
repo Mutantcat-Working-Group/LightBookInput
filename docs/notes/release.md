@@ -5,8 +5,8 @@
 
 # 发版流程
 
-2026-09-07 搭起来的：GitHub Actions 按标签打包、建 Release、生成官网下载页用的 `releases.json`。
-这里记怎么发一版、各环节的依赖，以及官网怎么消费产物。
+2026-09-07 搭起来的：GitHub Actions 按标签打包、建 Release；完整签名流水线还会生成官网下载页用的 `releases.json`。
+这里记怎么发一版、各环节的依赖，以及官网怎么消费产物。当前 fork 的常规发版走 `package.yml`；它直接用标签所指向提交里的 `tools/release/data.lock` 取不可变产品数据，不依赖索引签名 Secret。
 
 ## 一次发版做什么
 
@@ -26,10 +26,10 @@
    **更新日志手写，不由提交自动生成**：发版前按上个标签以来的 `git log` 起草几条，人审一遍再定稿。
    标题下可以写一行 `网盘：[夸克网盘](链接)`（GitHub 下载不方便的用户用）：它不算更新条目，Release 说明把它放在最前面，`releases.json` 单独输出成 `mirrors`，官网显示成按钮。
    网盘文件在 CI 跑完后手动上传。
-3. 提交，打注释标签并推：`git tag -a v0.1.4 -m "轻书 0.1.4" && git push origin main v0.1.4`。
-4. 标签推出去之后紧接一个普通提交把版本号改成下一个开发版（`0.1.5-dev`），CHANGELOG 顶上加 `## 0.1.5 · 未发布 · stable`；-dev 版本永远没有标签与 Release。
+3. 提交，打注释标签并推：`git tag -a v1.0.20261223 -m "轻书 1.0.20261223" && git push origin main v1.0.20261223`。
+4. 标签推出去之后紧接一个普通提交把版本号改成下一个开发版（`1.0.20261223-dev`），CHANGELOG 顶上加 `## 1.0.20261223 · 未发布 · stable`；-dev 版本永远没有标签与 Release。
 
-`release.yml` 的流程：
+`release.yml`（完整签名流水线，只能手动触发）的流程：
 
 - `prepare`（`ubuntu-26.04`）：门禁（要打的平台版本号都与标签一致、不带 `-dev`、标签在 main 上、配了索引签名密钥）→ 用 CHANGELOG 那一节加各平台未签名提示建**草稿** Release。
 - `macos`（`macos-26`）、`windows`（`windows-latest`）、`linux`（`ubuntu-26.04`）并行：下载产品数据 → 打包 → `tools/release/upload-build.sh` 把安装包和
@@ -75,15 +75,15 @@ Rust 工具链由 `rust-toolchain.toml` 钉版本（现在 1.96.0），两个 wo
 cargo 命令全 `--locked`（含 `bundle.sh`、`build-dmg.sh` 与 `build-nsis.ps1`）。普通 CI 只有 `contents: read`，checkout 不留凭据；release 的 secrets 不放顶层 env，只注入用它的那一步。
 
 发版门禁（`release.yml` 第一步）：版本号与标签一致且不带 `-dev`；标签指向的提交必须在 `main` 上（`git merge-base --is-ancestor`）；产品数据下载后按 `data` Release 的 `SHA256SUMS` 校验，摘要写进 `build-info.json` 的 `data_sha256`。
-**正式版前还欠**：产品数据改成不可变 tag 并在仓库里锁定版本（现在滚动覆盖，同一源码 tag 重跑可能拿到不同数据）、安装包内容验证（词库 / 模型 / 许可齐不齐、签名校验）。
+产品数据已经是仓库内锁定的不可变 tag：`tools/release/data.lock` 记录 `data-vN` 与每个资产的 SHA-256，同一源码 tag 重跑拿到的数据一致。旧的滚动 `data` Release 已冻结。
 
 ## 三个 workflow
 
 | 文件 | 触发 | 做什么 |
 |---|---|---|
 | `.github/workflows/ci.yml` | push main、PR | Linux 上 `cargo fmt --check` / clippy / test，排除 `lightbookinput-macos`（IMK 外壳只能在 macOS 编译，macOS runner 计费是 Linux 的 10 倍） |
-| `.github/workflows/release.yml` | 推 `v*`（三个平台）或 `macos-v*` / `windows-v*` / `linux-v*`（单平台）标签 | `prepare` 门禁并建草稿 Release → `macos` / `windows` / `linux` 并行打包上传 → `publish` 合并摘要、转正、生成 `releases.json`、触发官网构建（见上文） |
-| `.github/workflows/package.yml` | 推 `v*` 标签（三个平台）或 `macos-v*` / `windows-v*` / `linux-v*`（单平台） | 三平台打可直接安装的包——Linux AppImage、macOS 双架构 dmg（ad-hoc 签名、带 Applications 快捷方式）、Windows 双架构 NSIS——各平台传 `SHA256SUMS-<平台>`、`checksum-md5-<平台>.txt`、`checksum-sha1-<平台>.txt` 片段，`checksums` job 合成 `SHA256SUMS`、`checksum-md5.txt`、`checksum-sha1.txt`。打包成功即发布、不留草稿；不碰索引签名与官网，正式发版仍走 `release.yml` |
+| `.github/workflows/release.yml` | 仅 `workflow_dispatch`（手动） | `prepare` 门禁并建草稿 Release → `macos` / `windows` / `linux` 并行打包上传 → `publish` 合并摘要、转正、生成并签名 `releases.json`、触发官网构建（见上文）；需要 `LIGHTBOOKINPUT_INDEX_SIGNING_KEY` 等 Secrets |
+| `.github/workflows/package.yml` | 推 `v*` 标签（三个平台）或 `macos-v*` / `windows-v*` / `linux-v*`（单平台） | 三平台打可直接安装的包——Linux AppImage、macOS 双架构 dmg（ad-hoc 签名、带 Applications 快捷方式）、Windows 双架构 NSIS——各平台传 `SHA256SUMS-<平台>`、`checksum-md5-<平台>.txt`、`checksum-sha1-<平台>.txt` 片段，`checksums` job 合成 `SHA256SUMS`、`checksum-md5.txt`、`checksum-sha1.txt`。打包成功即发布、不留草稿；不碰索引签名与官网，因此不会更新软件内更新索引 |
 
 ## 产品数据从哪来
 

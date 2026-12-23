@@ -8,7 +8,7 @@ pub enum LayoutMode {
     #[default]
     Horizontal,
 
-    /// 竖排：一行一个候选，一页九个排成矩阵。
+    /// 竖排：一行一个候选，一页候选排成矩阵。
     Vertical,
 }
 

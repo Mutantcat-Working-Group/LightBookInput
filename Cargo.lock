@@ -1891,7 +1891,7 @@ dependencies = [
 
 [[package]]
 name = "lightbookinput-linux-server"
-version = "1.0.20261017"
+version = "1.0.20261223"
 dependencies = [
  "libc",
  "lightbookinput-core",
@@ -1921,7 +1921,7 @@ dependencies = [
 
 [[package]]
 name = "lightbookinput-macos"
-version = "1.0.20261017"
+version = "1.0.20261223"
 dependencies = [
  "dotenvy",
  "jiff",
@@ -2034,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "lightbookinput-windows-server"
-version = "1.0.20261017"
+version = "1.0.20261223"
 dependencies = [
  "dotenvy",
  "embed-manifest",
@@ -2059,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "lightbookinput-windows-settings"
-version = "1.0.20261017"
+version = "1.0.20261223"
 dependencies = [
  "jiff",
  "lightbookinput-core",
@@ -2079,7 +2079,7 @@ dependencies = [
 
 [[package]]
 name = "lightbookinput-windows-tsf"
-version = "1.0.20261017"
+version = "1.0.20261223"
 dependencies = [
  "lightbookinput-core",
  "lightbookinput-platform",

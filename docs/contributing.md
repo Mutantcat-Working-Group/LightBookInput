@@ -46,7 +46,7 @@
 ## 版本号
 
 - `crates/*` 用 `version.workspace = true`；**`apps/*` 各壳是独立发布的产品，写死自己的 `version`**（Windows 读 `server/Cargo.toml`）。
-- 发版之间带 `-dev`（两端都是 `0.1.3-dev`），打包脚本再接 git 短哈希成 `0.1.3-dev-1a2b3c4`（脏加 `+`，Cargo.toml 里只写 `-dev`）。
+- 发版之间带 `-dev`（三个平台都是同一个版本，如 `1.0.20261017-dev`），打包脚本再接 git 短哈希成 `1.0.20261017-dev-1a2b3c4`（脏加 `+`，Cargo.toml 里只写 `-dev`）。
 - 正式版本号用「语义版本 + 日期」：`1.0.20261006`（`主.次.年月日`），打标签 `v1.0.20261006`。三个平台共用一个 Release，产物名带架构与系统。
 - NSIS 的 `VIProductVersion` 只认 `a.b.c.d` 四点数字，日期段 `20261006` 拆成 `2026.1006`（见 `apps/windows/installer/build-nsis.ps1`）。
 - 发版提交去掉 `-dev` 打标签 `v<版本>`（三个平台共用一个 Release；单平台补丁用 `macos-v` / `windows-v` / `linux-v<版本>`），标签后再改成下一个 `-dev`；带 `-dev` 的标签 CI 拒绝；pkg 与 NSIS 的 `VIProductVersion` 只认数字点号。
@@ -80,7 +80,7 @@
 ## CI 与发版
 
 - CI 三个 job（Linux 全量 / macOS 壳 / Windows 三 crate）都 `--locked`；Dependabot 升 actions；每周 `cargo audit`。
-- 发版：推 `<平台>-v<版本>` 标签触发 `release.yml`，门禁是版本号 = 标签且不带 -dev、标签在 main 上、产品数据按 SHA256SUMS 校验。
+- 发版：推 `v<版本>`（三平台共用）或 `<平台>-v<版本>`（单平台）标签触发 `package.yml`，自动构建并发布 GitHub Release；它不签名更新索引、不更新官网。带索引签名与 `releases.json` 的完整流程是手动运行 `release.yml`，门禁是版本号 = 标签且不带 `-dev`、标签在 main 上、产品数据按 SHA256SUMS 校验，并需要 `LIGHTBOOKINPUT_INDEX_SIGNING_KEY` Secret。
 - CHANGELOG 手写、发版时由维护者统一改（PR 不动它）。流程与 Secrets 见 [notes/release.md](notes/release.md)。
 
 ## 外部 PR
