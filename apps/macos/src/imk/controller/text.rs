@@ -39,6 +39,7 @@ impl LightBookInputInputController {
             && c == QUESTION_PREFIX
             && host::with(|h| h.engine.takes_question_mark()).unwrap_or(false)
         {
+            host::with(|h| h.engine.set_english_mode(false));
             host::with(|h| h.engine.push(c));
             self.refresh(client);
             return true;
@@ -46,6 +47,7 @@ impl LightBookInputInputController {
         // 双拼下 Shift+V / Shift+U 进表达式 / 问字模式（全拼下的 v / u 被音节占了）
         if !composing && !english && host::with(|h| h.engine.takes_mode_letter(c)).unwrap_or(false)
         {
+            host::with(|h| h.engine.set_english_mode(false));
             host::with(|h| h.engine.push(c));
             self.refresh(client);
             return true;
@@ -85,9 +87,14 @@ impl LightBookInputInputController {
             // 数字对应的格子没有候选（kubectl 这类词表没有的词、候选不足 N 个）时是标识符的一部分（foo1）。
             // 回车、标点先把敲的字母原样上屏再交给应用
             if composing
-                && let Some(offset) = c.to_digit(10).filter(|d| *d > 0)
-                && let Some(index) =
-                    host::with(|h| h.session.index_on_page(offset as usize - 1)).flatten()
+                && let Some(offset) = c.to_digit(10).map(|d| {
+                    if d == 0 {
+                        lightbookinput_platform::MAX_PAGE_SIZE
+                    } else {
+                        d as usize
+                    }
+                })
+                && let Some(index) = host::with(|h| h.session.index_on_page(offset - 1)).flatten()
             {
                 return self.commit_index(index, client);
             }
@@ -180,8 +187,13 @@ impl LightBookInputInputController {
         if composing {
             match c {
                 ' ' => return self.commit_highlighted(client),
-                '1'..='9' => {
-                    let offset = usize::from(*byte - b'1');
+                '0'..='9' => {
+                    let digit = usize::from(*byte - b'0');
+                    let offset = if digit == 0 {
+                        lightbookinput_platform::MAX_PAGE_SIZE - 1
+                    } else {
+                        digit - 1
+                    };
                     if let Some(index) = host::with(|h| h.session.index_on_page(offset)).flatten() {
                         return self.commit_index(index, client);
                     }

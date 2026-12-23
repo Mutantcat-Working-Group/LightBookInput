@@ -20,7 +20,7 @@ pub const MAX_DICTIONARIES: usize = 100;
 /// 设置窗口里的每个控件对应的配置项。编码进控件的 tag，`changed:` 里再解出来。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
-    /// `[general] page_size`，弹出菜单 1–9。
+    /// `[general] page_size`，弹出菜单 1–10。
     PageSize,
 
     /// `[general] page_keys`，弹出菜单。

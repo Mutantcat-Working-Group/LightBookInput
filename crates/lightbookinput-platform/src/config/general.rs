@@ -4,8 +4,20 @@ use serde::{Deserialize, Serialize};
 use super::scheme::{Scheme, scheme_label};
 use super::{CandidateRenderer, LayoutMode, LogLevel, PreeditMode, ShiftLetter, ThemeMode};
 
-/// 每页最多几个候选：数字键只有 1–9。
-pub const MAX_PAGE_SIZE: usize = 9;
+/// 每页最多几个候选：数字键 1–9 之外，`0` 代表第 10 个。
+pub const MAX_PAGE_SIZE: usize = 10;
+
+/// 全新安装的每页候选数。缺省仍是 9：要 10 个的自己去设置里调。
+pub const DEFAULT_PAGE_SIZE: usize = 9;
+
+/// 页内下标（从 0 起）对应的数字键角标；第 10 格显示 `0`。
+pub fn slot_label(index: usize) -> String {
+    if index + 1 == MAX_PAGE_SIZE {
+        "0".to_owned()
+    } else {
+        (index + 1).to_string()
+    }
+}
 
 /// 翻页键对的可选值，第一项是缺省：第一个键向前、第二个向后。
 /// 缺省不用 `,` `.`：组句中敲逗号句号应该把首选上屏再补一个全角标点（`nihao,zaima` 一气打完），
@@ -24,7 +36,7 @@ pub fn is_page_key(c: char, key: char) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralConfig {
-    /// 每页候选数，1–9。
+    /// 每页候选数，1–[`MAX_PAGE_SIZE`]（缺省 9）。
     pub page_size: usize,
 
     /// 翻页键对，两个字符：前一个上一页、后一个下一页。
@@ -118,7 +130,7 @@ pub struct GeneralConfig {
 impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
-            page_size: MAX_PAGE_SIZE,
+            page_size: DEFAULT_PAGE_SIZE,
             page_keys: PAGE_KEY_OPTIONS[0].to_owned(),
             theme: ThemeMode::default(),
             layout: LayoutMode::default(),
@@ -284,10 +296,17 @@ mod tests {
         assert_eq!(general.page_keys(), (',', '.'));
         general.page_size = 42;
         general.page_keys = "ab".to_owned();
-        assert_eq!(general.page_size(), 9);
+        assert_eq!(general.page_size(), 10);
         assert_eq!(general.page_keys(), ('-', '='));
         general.page_keys = ",,".to_owned();
         assert_eq!(general.page_keys(), ('-', '='));
+    }
+
+    #[test]
+    fn tenth_slot_is_labelled_zero() {
+        assert_eq!(slot_label(0), "1");
+        assert_eq!(slot_label(8), "9");
+        assert_eq!(slot_label(9), "0");
     }
 
     /// 缺省翻页键对就是设置界面里的第一项，写坏时退回的也是它。

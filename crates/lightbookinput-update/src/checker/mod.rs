@@ -101,7 +101,14 @@ impl Checker {
     pub fn available(&self, config: &UpdateConfig) -> Option<Available> {
         let version = self.version.as_ref()?;
         let state = self.lock();
-        Self::relevant(&state, version, config).cloned()
+        Self::relevant(&state, version, config, true).cloned()
+    }
+
+    /// 设置页用，同上但不看「自动检查更新」开关。
+    pub fn available_manual(&self, config: &UpdateConfig) -> Option<Available> {
+        let version = self.version.as_ref()?;
+        let state = self.lock();
+        Self::relevant(&state, version, config, false).cloned()
     }
 
     /// 参与比较的版本号：`LIGHTBOOKINPUT_UPDATE_VERSION` 可以顶替壳的版本号（拿 `-dev` 包测提示用）。
@@ -154,15 +161,27 @@ impl Checker {
     ) -> Option<Available> {
         let version = Version::parse(&Self::effective_version(current))
             .filter(|version| !version.is_dev())?;
-        Self::relevant(state, &version, config).cloned()
+        Self::relevant(state, &version, config, true).cloned()
+    }
+
+    /// 设置页用：手动检查的结果不看「自动检查更新」开关。
+    pub fn available_in_manual(
+        state: &UpdateState,
+        current: &str,
+        config: &UpdateConfig,
+    ) -> Option<Available> {
+        let version = Version::parse(&Self::effective_version(current))
+            .filter(|version| !version.is_dev())?;
+        Self::relevant(state, &version, config, false).cloned()
     }
 
     fn relevant<'a>(
         state: &'a UpdateState,
         version: &Version,
         config: &UpdateConfig,
+        require_switch_on: bool,
     ) -> Option<&'a Available> {
-        if !config.check {
+        if require_switch_on && !config.check {
             return None;
         }
         state.available.as_ref().filter(|found| {
@@ -252,5 +271,18 @@ mod tests {
         let state = state("0.1.4", "stable");
         let on = config(true, UpdateChannel::Stable);
         assert!(Checker::available_in(&state, "0.1.3-dev-d893e1e", &on).is_none());
+    }
+
+    #[test]
+    fn a_manual_check_is_shown_with_the_automatic_check_off() {
+        let state = state("0.1.4", "beta");
+        let off = config(false, UpdateChannel::Beta);
+        assert!(Checker::available_in(&state, "0.1.3", &off).is_none());
+        assert_eq!(
+            Checker::available_in_manual(&state, "0.1.3", &off).map(|found| found.version),
+            Some("0.1.4".to_owned())
+        );
+        assert!(Checker::available_in_manual(&state, "0.1.4", &off).is_none());
+        assert!(Checker::available_in_manual(&state, "0.1.3-dev-d893e1e", &off).is_none());
     }
 }

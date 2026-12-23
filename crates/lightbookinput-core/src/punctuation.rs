@@ -38,6 +38,7 @@ impl Punctuation {
             '_' => "——",
             '$' => "￥",
             '~' => "～",
+            '`' => "·",
             '"' => {
                 self.double_quote_open = !self.double_quote_open;
                 if self.double_quote_open { "“" } else { "”" }
@@ -75,6 +76,8 @@ mod tests {
         assert_eq!(p.convert('\''), Some("‘"));
         assert_eq!(p.convert('\''), Some("’"));
         assert_eq!(p.convert('a'), None);
+        // 外国人名之间的间隔号，与微软拼音、搜狗一致
+        assert_eq!(p.convert('`'), Some("·"));
         assert_eq!(p.convert('-'), None);
     }
 

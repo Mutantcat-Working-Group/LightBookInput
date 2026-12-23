@@ -43,9 +43,9 @@ fn is_digit(vk: u32) -> bool {
     (0x30..=0x39).contains(&vk)
 }
 
-/// 主键盘区 1–9（修饰键 + 数字的快捷键按这个认）。
+/// 主键盘区数字键（修饰键 + 数字的快捷键按这个认，`0` 代表第 10 格）。
 pub(crate) fn digit_key(vk: u32) -> bool {
-    (0x31..=0x39).contains(&vk)
+    (0x30..=0x39).contains(&vk)
 }
 
 fn current_modifiers(english_mode: bool) -> KeyModifiers {

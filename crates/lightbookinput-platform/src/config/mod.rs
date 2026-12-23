@@ -32,7 +32,10 @@ pub use apps::{
 pub use aux_code::AuxCodeConfig;
 pub use candidate_renderer::CandidateRenderer;
 pub use dictionaries::{DEFAULT_DOMAINS, DictionariesConfig};
-pub use general::{DEFAULT_PAGE_KEYS, GeneralConfig, MAX_PAGE_SIZE, PAGE_KEY_OPTIONS, is_page_key};
+pub use general::{
+    DEFAULT_PAGE_KEYS, DEFAULT_PAGE_SIZE, GeneralConfig, MAX_PAGE_SIZE, PAGE_KEY_OPTIONS,
+    is_page_key, slot_label,
+};
 pub use layout_mode::LayoutMode;
 pub use log_level::LogLevel;
 pub use model::LocalModelConfig;
@@ -180,7 +183,7 @@ pub const TEMPLATE: &str = concat!(
     r#"# 轻书输入法配置。保存后自动生效；也可以在菜单栏的输入法菜单里改。
 
 [general]
-# 每页候选数（1–9）
+# 每页候选数（1–10；第 10 个用数字键 0）
 page_size = 9
 # 翻页键对：前一个上一页、后一个下一页。可改成 "[]" 或 ",."（写 ",." 时组句中敲逗号句号是翻页，不再是上屏加标点）；
 # 按 ⇧+= 送来的 + 与 = 一样是下一页
@@ -463,12 +466,41 @@ impl Config {
             source: Box::new(source),
         })?;
         // 分节不存在时先建成标准表，否则 toml_edit 会写成顶层的行内表 `predict = { enabled = true }`
-        if !document.get(section).is_some_and(|item| item.is_table()) {
-            document[section] = toml_edit::table();
-        }
-        document[section][key] = toml_edit::value(value);
+        let table = Self::section_table(&mut document, section);
+        table[key] = toml_edit::value(value);
         // 写临时文件再改名：输入法进程随时可能被杀，不能留半个配置文件
         write_file(path, &document.to_string())
+    }
+
+    /// 取（没有就建）分节 `section`，`code.wubi86` 这样带点的是嵌套分节。
+    /// 一律建成标准表：否则 toml_edit 会写成顶层的行内表 `predict = { enabled = true }`；
+    /// 嵌套时外层是隐式的，文件里只出现 `[code.wubi86]`、不多出一个空的 `[code]`。
+    /// 用户手写的行内表（`fuzzy = { z_zh = true }`）原样转成标准表，同节其余的键都留着。
+    fn section_table<'a>(document: &'a mut DocumentMut, section: &str) -> &'a mut toml_edit::Table {
+        let mut table = document.as_table_mut();
+        let mut parts = section.split('.').peekable();
+        while let Some(part) = parts.next() {
+            if let Some(item) = table.get_mut(part).filter(|item| item.is_inline_table()) {
+                if let Ok(mut child) = std::mem::take(item).into_table() {
+                    child.set_implicit(parts.peek().is_some());
+                    *item = toml_edit::Item::Table(child);
+                }
+                // `fuzzy = {` 里键后的空格属于行内写法，留着会写出 `[fuzzy ]`。
+                if let Some(mut key) = table.key_mut(part) {
+                    key.leaf_decor_mut().clear();
+                }
+            }
+            if !table.get(part).is_some_and(|item| item.is_table()) {
+                let mut child = toml_edit::Table::new();
+                child.set_implicit(parts.peek().is_some());
+                table.insert(part, toml_edit::Item::Table(child));
+            }
+            table = table
+                .get_mut(part)
+                .and_then(toml_edit::Item::as_table_mut)
+                .expect("section_table just made it a table");
+        }
+        table
     }
 
     /// 原地把一个键改成字符串数组（`[section] key = ["a", "b"]`），其余内容、注释与顺序原样保留。
@@ -493,14 +525,12 @@ impl Config {
             path: path.to_owned(),
             source: Box::new(source),
         })?;
-        if !document.get(section).is_some_and(|item| item.is_table()) {
-            document[section] = toml_edit::table();
-        }
         let mut array = toml_edit::Array::new();
         for value in values {
             array.push(value.as_ref());
         }
-        document[section][key] = toml_edit::value(array);
+        let table = Self::section_table(&mut document, section);
+        table[key] = toml_edit::value(array);
         write_file(path, &document.to_string())
     }
 
@@ -587,6 +617,29 @@ mod tests {
         assert_eq!(config.general.page_size, 5);
         assert_eq!(config.general.theme, ThemeMode::Dark);
         assert_eq!(config.shortcut.mode.question, 'i');
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn setters_keep_the_rest_of_an_inline_table_section() {
+        // 手写的配置可以把分节写成行内表，加载时照样认；改其中一个键不能把同节其余的键清掉。
+        let path = std::env::temp_dir().join("lightbookinput-config-inline-section-test.toml");
+        std::fs::write(
+            &path,
+            "general = { page_size = 7 }\nfuzzy = { z_zh = true, n_l = true } # keep this note\n",
+        )
+        .unwrap();
+        Config::set_bool(&path, "fuzzy", "an_ang", true).unwrap();
+        Config::set_value(&path, "general", "theme", "dark").unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.general.page_size, 7);
+        assert_eq!(config.general.theme, ThemeMode::Dark);
+        assert!(config.fuzzy.z_zh && config.fuzzy.n_l && config.fuzzy.an_ang);
+        // 改过的分节照旧写成标准表。
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[fuzzy]"), "{text}");
+        // 行内写法整体换成标准表后，同一行末尾的注释不保留；这是 toml_edit 的既有行为。
+        assert!(!text.contains("keep this note"), "{text}");
         let _ = std::fs::remove_file(&path);
     }
 

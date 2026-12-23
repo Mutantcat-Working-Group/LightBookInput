@@ -70,7 +70,7 @@ impl Theme {
             row_padding: 4.0,
             column_gap: 8.0,
             corner_radius: 8.0,
-            max_rows: 9,
+            max_rows: lightbookinput_platform::MAX_PAGE_SIZE,
         }
     }
 }

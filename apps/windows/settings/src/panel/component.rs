@@ -51,7 +51,8 @@ impl Component for Settings {
 
             // 通用页
             Message::PageSize(Some(value)) => {
-                let size = (value.round() as i64).clamp(1, 9);
+                let size =
+                    (value.round() as i64).clamp(1, lightbookinput_platform::MAX_PAGE_SIZE as i64);
                 self.save("general", "page_size", size);
             }
             Message::Scheme(Some(i)) if i < general::SCHEMES.len() => {

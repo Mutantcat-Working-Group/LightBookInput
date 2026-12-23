@@ -46,7 +46,7 @@ pub(crate) fn view(settings: &Settings, context: &mut ViewContext<Settings>) -> 
     let rows = [
         field(
             "每页候选数",
-            "",
+            "可选 1 至 10；每页 10 个时，数字键 0 选择第 10 个候选。",
             NumberBox::new()
                 .minimum(1.0)
                 .maximum(MAX_PAGE_SIZE as f64)

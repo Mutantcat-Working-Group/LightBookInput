@@ -154,8 +154,8 @@ impl TextService_Impl {
             let eat = eats_without_server(&event, grace);
             if eat {
                 log(&format!(
-                    "没连上 Server，吃掉 vk={} char={:?}",
-                    event.virtual_key, event.character
+                    "no server, eating key {}",
+                    crate::com::log::key_label(event.virtual_key, event.character)
                 ));
             }
             return eat;
@@ -190,15 +190,15 @@ impl TextService_Impl {
                     let consumed = matches!(response.outcome, KeyOutcome::Consumed);
                     let m = event.modifiers;
                     log(&format!(
-                        "收键 vk={} ctrl={} alt={} shift={} caps={} en={} char={:?} candidates={} preedit={preedit:?} consumed={consumed}",
-                        event.virtual_key,
+                        "key {} ctrl={} alt={} shift={} caps={} en={} candidates={} preedit_len={} consumed={consumed}",
+                        crate::com::log::key_label(event.virtual_key, event.character),
                         m.ctrl,
                         m.alt,
                         m.shift,
                         m.caps,
                         m.english_mode,
-                        event.character,
-                        response.frame.candidates.items.len()
+                        response.frame.candidates.items.len(),
+                        preedit.chars().count()
                     ));
                     Next::Document {
                         commit: response.commit,

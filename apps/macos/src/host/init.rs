@@ -100,7 +100,7 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
             dictionary_list: Vec::new(),
             version: version.to_owned(),
             build: info.build.clone(),
-            page_size: 9,
+            page_size: lightbookinput_platform::DEFAULT_PAGE_SIZE,
             cloud_slots: 2,
             page_keys: lightbookinput_platform::DEFAULT_PAGE_KEYS,
             delete_keys: ShortcutConfig::default().delete_keys(),

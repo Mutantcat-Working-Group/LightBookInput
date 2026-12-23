@@ -159,6 +159,9 @@ impl Host {
         let config = self.settings.config();
         let status = UpdateStatus {
             available: updates.available(&config.update).map(|found| found.version),
+            found: updates
+                .available_manual(&config.update)
+                .map(|found| found.version),
             checking: updates.checking(),
             checked: updates.checked_at() > 0,
             dev_build: updates.is_dev_build(),

@@ -76,7 +76,7 @@ impl Host {
                 let offset = i % size;
                 let labelled = columns == 0 || (first + i) / size == page;
                 let index = if labelled {
-                    (offset + 1).to_string()
+                    lightbookinput_platform::slot_label(offset)
                 } else {
                     String::new()
                 };

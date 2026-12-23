@@ -277,6 +277,27 @@ fn english_mode_suggests_from_the_word_list_and_keeps_the_typed_text() {
 }
 
 #[test]
+fn english_mode_does_not_treat_mode_letters_as_prefixes() {
+    let words = WordList::parse(
+        "under\tunder\t900\nuntil\tuntil\t800\nunited\tunited\t700\nvalue\tvalue\t600\n",
+    )
+    .unwrap();
+    let mut engine = engine().with_english(words);
+    engine.set_english_mode(true);
+    for input in ["un", "under", "va"] {
+        engine.set_input(input);
+        assert!(!engine.expression_mode(), "{input}");
+        assert!(!engine.question_mode(), "{input}");
+        assert!(!engine.raw_mode(), "{input}");
+    }
+    engine.set_input("un");
+    assert_eq!(texts_of(&engine), ["under", "until", "united"]);
+    engine.set_english_mode(false);
+    engine.set_input("un");
+    assert!(engine.question_mode());
+}
+
+#[test]
 fn raw_committed_english_words_are_learned_and_come_back_as_candidates() {
     use std::cell::RefCell;
     use std::rc::Rc;

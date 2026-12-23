@@ -284,7 +284,7 @@ void LightBookInputEngine::render(InputContext *context, const nlohmann::json &f
     while (bytes < raw.size() && (static_cast<unsigned char>(raw[bytes]) & 0xc0) == 0x80) ++bytes;
     preedit.setCursor(static_cast<int>(bytes));
     const auto &items = frame.at("candidates").at("items");
-    if (!items.is_array() || items.size() > 9) throw std::runtime_error("candidate count");
+    if (!items.is_array() || items.size() > 10) throw std::runtime_error("candidate count");
     auto watched = context->watch();
     const auto lifecycle = session->lifecycle;
     auto current = [&] {
@@ -296,8 +296,8 @@ void LightBookInputEngine::render(InputContext *context, const nlohmann::json &f
         if (*alive && ic && ic->hasFocus() && ic->propertyFor(&sessions_)->revision == revision)
             exchange(ic, {{"Page", {{"identity", identity}, {"next", next}}}});
     });
-    list->setPageSize(9);
-    list->setLabels({"1", "2", "3", "4", "5", "6", "7", "8", "9"});
+    list->setPageSize(10);
+    list->setLabels({"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"});
     list->setLayoutHint(frame.value("layout", "horizontal") == "vertical" ? CandidateLayoutHint::Vertical : CandidateLayoutHint::Horizontal);
     size_t index = 0;
     for (const auto &item : items) {

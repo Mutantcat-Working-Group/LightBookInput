@@ -82,7 +82,9 @@ pub struct Router {
 
 impl Router {
     pub fn new(engine: Engine, mut config: RouterConfig) -> Self {
-        config.page_size = config.page_size.clamp(1, 9);
+        config.page_size = config
+            .page_size
+            .clamp(1, lightbookinput_platform::MAX_PAGE_SIZE);
         config.cloud_slots = 0;
         Self {
             engine,

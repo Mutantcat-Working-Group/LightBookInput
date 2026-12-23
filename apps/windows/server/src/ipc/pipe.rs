@@ -72,15 +72,19 @@ pub fn serve_pipe(
     loop {
         let now = Instant::now();
         if now >= due {
-            router.tick();
+            guarded("tick", || router.tick());
             due = Instant::now() + router.next_tick();
             continue;
         }
         match receiver.recv_timeout(due - now) {
             Ok(Work::Client(message, reply)) => {
-                let _ = reply.send(router.handle(message));
+                // 一条坏消息不能带走工人线程：线程死了进程和托盘还在，但再也没人读管道。
+                let handled = guarded("client_message", || router.handle(message)).flatten();
+                let _ = reply.send(handled);
             }
-            Ok(Work::Status(event)) => router.handle_status_event(event),
+            Ok(Work::Status(event)) => {
+                guarded("status_event", || router.handle_status_event(event));
+            }
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         }
@@ -88,6 +92,18 @@ pub fn serve_pipe(
         due = due.min(Instant::now() + router.next_tick());
     }
     Ok(())
+}
+
+/// 在工人线程里拦住 panic，返回 `None`；`None` 也正好是「不用回话」。
+/// 位置与 backtrace 由 `panic_log::install` 装的 hook 记，这里只补一句拦下了哪件活。
+fn guarded<R>(what: &'static str, job: impl FnOnce() -> R) -> Option<R> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            tracing::error!(what, "Worker thread caught a panic, carrying on");
+            None
+        }
+    }
 }
 
 /// 先在建好的第一个实例上等客户端，之后每建一个实例、等一个客户端连上，就起一条线程服务它。建实例出错才停。
@@ -274,4 +290,15 @@ fn serve_connection(mut stream: File, sender: Sender<Work>) {
     }
     let _ = unsafe { DisconnectNamedPipe(HANDLE(stream.as_raw_handle())) };
     tracing::debug!("客户端断开");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guarded;
+
+    #[test]
+    fn a_panicking_job_does_not_escape() {
+        assert!(guarded("test", || panic!("boom")).is_none());
+        assert_eq!(guarded("test", || 7), Some(7));
+    }
 }

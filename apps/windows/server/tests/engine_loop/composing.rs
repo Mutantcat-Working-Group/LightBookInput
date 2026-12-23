@@ -67,6 +67,40 @@ fn selecting_by_digit_commits_and_clears() {
 }
 
 #[test]
+fn zero_selects_the_tenth_candidate_only_when_the_page_has_one() {
+    use lightbookinput_core::Engine;
+    use lightbookinput_dictionary::Dictionary;
+
+    for page_size in [9, 10] {
+        let mut router = Router::new(
+            Engine::new(
+                Dictionary::parse(
+                    "一\tshi\t10000\n二\tshi\t9000\n三\tshi\t8000\n四\tshi\t7000\n五\tshi\t6000\n六\tshi\t5000\n七\tshi\t4000\n八\tshi\t3000\n九\tshi\t2000\n十\tshi\t1000\n",
+                )
+                .unwrap(),
+            ),
+            RouterConfig {
+                page_size,
+                ..RouterConfig::default()
+            },
+        );
+        open_session(&mut router, SESSION, None);
+        let (_, _, frame) = type_letters(&mut router, "shi");
+        assert_eq!(frame.candidates.items.len(), page_size);
+        let (outcome, commit, after) = press(&mut router, digit(0));
+        if page_size == 10 {
+            assert_eq!(outcome, KeyOutcome::Consumed);
+            assert_eq!(commit.as_deref(), Some("十"));
+            assert!(after.is_empty());
+        } else {
+            assert_eq!(outcome, KeyOutcome::Consumed);
+            assert_eq!(commit, None);
+            assert_eq!(preedit(&after), "shi0");
+        }
+    }
+}
+
+#[test]
 fn space_commits_first_candidate() {
     let mut router = router();
     type_letters(&mut router, "ni");

@@ -1,3 +1,7 @@
+//! OpenAI 兼容聊天客户端：请求、接口能力降级与回复解析。
+
+mod parameters;
+
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -14,6 +18,7 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use crate::config::PredictConfig;
 use crate::error::PredictError;
 use crate::prompt::{self, Reply};
+use parameters::RequestParameters;
 
 /// 联想回复的 token 上限：几条短句足够，防止模型长篇大论。
 const MAX_TOKENS: u32 = 200;
@@ -44,6 +49,9 @@ pub struct ChatClient {
 
     /// 接口关思考用的是哪种参数（按接口地址定）。
     thinking_switch: ThinkingSwitch,
+
+    /// 这个客户端已被接口拒绝的可选参数。
+    parameters: RequestParameters,
 }
 
 impl ChatClient {
@@ -57,6 +65,7 @@ impl ChatClient {
             timeout: Duration::from_millis(config.timeout_ms),
             reasoning_effort: parse_reasoning_effort(&config.reasoning_effort),
             thinking_switch: ThinkingSwitch::for_url(&config.base_url),
+            parameters: RequestParameters::default(),
         }
     }
 
@@ -93,10 +102,17 @@ impl ChatClient {
         if matches!(self.reasoning_effort, Some(ReasoningEffort::None)) {
             self.thinking_switch.disable(&mut body);
         }
-        let raw: serde_json::Value =
-            tokio::time::timeout(self.timeout, self.client.chat().create_byot(body))
-                .await
-                .map_err(|_| PredictError::Timeout(self.timeout.as_millis() as u64))??;
+        self.parameters.apply(&mut body);
+        // 参数只删或改名，每次重试都改变请求，循环必然结束。
+        let raw: serde_json::Value = loop {
+            match self.send(&body).await {
+                Ok(raw) => break raw,
+                Err(PredictError::Api(error)) if self.parameters.reject(&error, &mut body) => {
+                    tracing::info!(model = %self.model, "Retrying after optional parameter rejection");
+                }
+                Err(error) => return Err(error),
+            }
+        };
         let response: CreateChatCompletionResponse = serde_json::from_value(raw.clone())?;
         let cut_off = response
             .choices
@@ -120,6 +136,14 @@ impl ChatClient {
             })?;
         tracing::debug!(%content, "模型回复");
         Ok(content)
+    }
+
+    async fn send(&self, body: &serde_json::Value) -> Result<serde_json::Value, PredictError> {
+        let response =
+            tokio::time::timeout(self.timeout, self.client.chat().create_byot(body.clone()))
+                .await
+                .map_err(|_| PredictError::Timeout(self.timeout.as_millis() as u64))??;
+        Ok(response)
     }
 }
 

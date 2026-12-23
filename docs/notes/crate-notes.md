@@ -248,6 +248,7 @@ IMK 输入法，源码按 `app / host / imk / candidates / menubar / preferences
   `set_async_sentence_scorer` 接上，`refresh` 每键先读应用光标前 64 字给 Engine 当前文、查询后 `schedule_rescoring`，`RescoreMonitor` 停键 80 ms 请求、20 ms 轮询，
   结果到了重查一次只重画当前页（翻过页 / 动过高亮不动）；「云服务」页有开关（`[model] enabled`）。
 - 端到端验证可用 `osascript` 的 System Events 往 TextEdit 发按键再读回文本（终端需要辅助功能权限；输入法得在中文模式）。
+- 每页候选数上限 10，缺省仍是 9；三端第 10 格都按 `0` 选，角标由 `lightbookinput_platform::slot_label` 统一给出。候选窗最多行数也跟 `MAX_PAGE_SIZE` 走，不再写死 9。
 
 ## apps/windows
 

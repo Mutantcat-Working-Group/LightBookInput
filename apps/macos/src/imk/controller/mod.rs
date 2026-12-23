@@ -163,9 +163,10 @@ const RESCORE_LOOKBACK: usize = lightbookinput_core::RESCORE_CONTEXT_CHARS;
 /// 登录 / 锁屏窗口的 bundle identifier。
 const LOGIN_WINDOW: &str = "com.apple.loginwindow";
 
-/// 数字行与小键盘的键码对应的数字 1–9（ANSI 布局的物理键）。
+/// 数字行与小键盘的键码对应的数字（ANSI 布局的物理键）；`0` 对应第 10 个候选。
 fn digit_key(key_code: u16) -> Option<usize> {
     Some(match key_code {
+        29 | 82 => lightbookinput_platform::MAX_PAGE_SIZE,
         18 | 83 => 1,
         19 | 84 => 2,
         20 | 85 => 3,

@@ -30,7 +30,7 @@ pub(crate) fn from_candidate(
         .map(|gloss| gloss.split("; ").map(str::to_owned).collect())
         .unwrap_or_default();
     Row {
-        index: (position + 1).to_string(),
+        index: lightbookinput_platform::slot_label(position),
         text: candidate.text.clone(),
         code,
         annotation,

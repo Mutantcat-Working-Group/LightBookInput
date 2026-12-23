@@ -38,7 +38,7 @@ impl Row {
             annotation.push((reading.clone(), Tone::Gloss));
         }
         Self {
-            index: (position + 1).to_string(),
+            index: lightbookinput_platform::slot_label(position),
             text: if matches!(
                 candidate.kind,
                 lightbookinput_core::CandidateKind::Custom(_)
