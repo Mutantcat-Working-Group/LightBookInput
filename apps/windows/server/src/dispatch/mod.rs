@@ -122,7 +122,9 @@ impl Router {
         Self {
             engine,
             config: RouterConfig {
-                page_size: config.page_size.max(1),
+                page_size: config
+                    .page_size
+                    .clamp(1, lightbookinput_platform::MAX_PAGE_SIZE),
                 ..config
             },
             sessions: HashMap::new(),
