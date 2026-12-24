@@ -2,15 +2,17 @@
 
 mod parameters;
 
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use async_openai::Client;
 use async_openai::config::OpenAIConfig;
+use async_openai::error::OpenAIError;
 use async_openai::types::chat::{
     ChatCompletionRequestMessage, ChatCompletionRequestSystemMessage,
     ChatCompletionRequestUserMessage, CreateChatCompletionRequestArgs,
-    CreateChatCompletionResponse, FinishReason, ReasoningEffort, ResponseFormat,
+    CreateChatCompletionResponse, FinishReason, ReasoningEffort,
 };
 use lightbookinput_core::PredictionRequest;
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -18,6 +20,7 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use crate::config::PredictConfig;
 use crate::error::PredictError;
 use crate::prompt::{self, Reply};
+use crate::reply::{self, ReplyFormat, ReplySchema};
 use parameters::RequestParameters;
 
 /// 联想回复的 token 上限：几条短句足够，防止模型长篇大论。
@@ -33,7 +36,8 @@ const OPENCODE_SESSION_HEADER: &str = "x-opencode-session";
 /// 本进程的会话 ID：输入法没有「会话」概念，一个进程算一个，进程内所有客户端共用。
 static SESSION_ID: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
 
-/// OpenAI 兼容聊天接口的封装：一个请求进、若干联想条目出。
+/// OpenAI 兼容聊天接口的封装：一个请求进、若干联想条目出。克隆出的客户端共用同一份接口能力状态。
+#[derive(Clone)]
 pub struct ChatClient {
     /// 底层客户端。
     client: Client<OpenAIConfig>,
@@ -50,8 +54,11 @@ pub struct ChatClient {
     /// 接口关思考用的是哪种参数（按接口地址定）。
     thinking_switch: ThinkingSwitch,
 
+    /// 回复格式降到了哪一级（[`ReplyFormat::index`]）。
+    reply_format: Arc<AtomicU8>,
+
     /// 这个客户端已被接口拒绝的可选参数。
-    parameters: RequestParameters,
+    parameters: Arc<RequestParameters>,
 }
 
 impl ChatClient {
@@ -65,7 +72,8 @@ impl ChatClient {
             timeout: Duration::from_millis(config.timeout_ms),
             reasoning_effort: parse_reasoning_effort(&config.reasoning_effort),
             thinking_switch: ThinkingSwitch::for_url(&config.base_url),
-            parameters: RequestParameters::default(),
+            reply_format: Arc::new(AtomicU8::new(ReplyFormat::JsonObject.index())),
+            parameters: Arc::new(RequestParameters::default()),
         }
     }
 
@@ -73,7 +81,12 @@ impl ChatClient {
         let user = prompt::user_prompt(request);
         tracing::debug!(sequence = request.sequence, %user, "联想请求");
         let content = self
-            .chat(prompt::system_prompt(request), &user, MAX_TOKENS)
+            .chat(
+                prompt::system_prompt(request),
+                &user,
+                MAX_TOKENS,
+                &prompt::reply_schema(request),
+            )
             .await?;
         Ok(prompt::parse_reply(&content, request))
     }
@@ -84,6 +97,7 @@ impl ChatClient {
         system: &str,
         user: &str,
         max_tokens: u32,
+        schema: &ReplySchema,
     ) -> Result<String, PredictError> {
         let messages: Vec<ChatCompletionRequestMessage> = vec![
             ChatCompletionRequestSystemMessage::from(system).into(),
@@ -93,27 +107,52 @@ impl ChatClient {
         args.model(&self.model)
             .messages(messages)
             .max_tokens(max_tokens)
-            .temperature(TEMPERATURE)
-            .response_format(ResponseFormat::JsonObject);
+            .temperature(TEMPERATURE);
         if let Some(effort) = self.reasoning_effort.clone() {
             args.reasoning_effort(effort);
         }
         let mut body = serde_json::to_value(args.build()?)?;
+        quantize_temperature(&mut body);
         if matches!(self.reasoning_effort, Some(ReasoningEffort::None)) {
             self.thinking_switch.disable(&mut body);
         }
         self.parameters.apply(&mut body);
-        // 参数只删或改名，每次重试都改变请求，循环必然结束。
+        let mut format = ReplyFormat::from_index(self.reply_format.load(Ordering::Relaxed));
+        format.apply(&mut body, schema);
+        // 参数只删或改名，回复格式只降级，每次重试都改变请求，循环必然结束。
         let raw: serde_json::Value = loop {
             match self.send(&body).await {
                 Ok(raw) => break raw,
-                Err(PredictError::Api(error)) if self.parameters.reject(&error, &mut body) => {
-                    tracing::info!(model = %self.model, "Retrying after optional parameter rejection");
+                Err(PredictError::Api(error)) => {
+                    if self.parameters.reject(&error, &mut body) {
+                        tracing::info!(model = %self.model, "Retrying after optional parameter rejection");
+                        continue;
+                    }
+                    if rejects_thinking_control(&error) && strip_thinking_params(&mut body) {
+                        self.parameters.disable_thinking();
+                        tracing::info!(model = %self.model, "Model refuses to disable thinking; retrying without it");
+                        continue;
+                    }
+                    if let Some(next) = format.fallback()
+                        && rejects_reply_format(&error)
+                    {
+                        tracing::info!(
+                            model = %self.model,
+                            from = ?format,
+                            to = ?next,
+                            "Reply format rejected; retrying one level down"
+                        );
+                        format = next;
+                        format.apply(&mut body, schema);
+                        self.reply_format.store(format.index(), Ordering::Relaxed);
+                        continue;
+                    }
+                    return Err(PredictError::Api(error));
                 }
                 Err(error) => return Err(error),
             }
         };
-        let response: CreateChatCompletionResponse = serde_json::from_value(raw.clone())?;
+        let response = chat_response(raw.clone())?;
         let cut_off = response
             .choices
             .iter()
@@ -135,7 +174,7 @@ impl ChatClient {
                 }
             })?;
         tracing::debug!(%content, "模型回复");
-        Ok(content)
+        Ok(reply::unfenced(&content).to_owned())
     }
 
     async fn send(&self, body: &serde_json::Value) -> Result<serde_json::Value, PredictError> {
@@ -145,6 +184,105 @@ impl ChatClient {
                 .map_err(|_| PredictError::Timeout(self.timeout.as_millis() as u64))??;
         Ok(response)
     }
+}
+
+/// 请求体里的温度修成两位小数。f32 一进 `serde_json::Value` 就按 f64 存，会带上精度尾巴
+/// （0.3 → 0.300000011920929），智谱这类限制两位小数的接口直接 400（code 1210）。
+fn quantize_temperature(body: &mut serde_json::Value) {
+    let Some(fields) = body.as_object_mut() else {
+        return;
+    };
+    let Some(t) = fields
+        .get("temperature")
+        .and_then(serde_json::Value::as_f64)
+    else {
+        return;
+    };
+    let rounded = (t * 100.0).round() / 100.0;
+    fields.insert(
+        "temperature".to_owned(),
+        serde_json::Number::from_f64(rounded).into(),
+    );
+}
+
+/// 去掉请求里所有关思考参数，交给模型默认行为。返回是否真去掉了什么。
+fn strip_thinking_params(body: &mut serde_json::Value) -> bool {
+    body.as_object_mut().is_some_and(|fields| {
+        let effort = fields.remove("reasoning_effort").is_some();
+        let thinking = fields.remove("thinking").is_some();
+        effort || thinking
+    })
+}
+
+/// 模型始终思考、不支持关闭时，去掉关思考参数按默认行为重试。
+fn rejects_thinking_control(error: &OpenAIError) -> bool {
+    let OpenAIError::ApiError(response) = error else {
+        return false;
+    };
+    matches!(response.status_code.as_u16(), 400 | 422)
+        && (response.api_error.message.contains("思考")
+            || response
+                .api_error
+                .message
+                .to_lowercase()
+                .contains("always think"))
+}
+
+/// 接口不认这一级 `response_format`。LM Studio 的报错体是 `{"error": "..."}` 字符串，
+/// async-openai 会把它落进反序列化错误，原文只在错误信息中，所以同时看结构化字段与文本。
+fn rejects_reply_format(error: &OpenAIError) -> bool {
+    let (message, param) = match error {
+        OpenAIError::ApiError(response) => (
+            response.api_error.message.clone(),
+            response.api_error.param.clone(),
+        ),
+        OpenAIError::JSONDeserialize(_, content) => (content.clone(), None),
+        _ => return false,
+    };
+    ["response_format", "json_object", "json_schema"]
+        .iter()
+        .any(|field| {
+            message.contains(field)
+                || param
+                    .as_deref()
+                    .is_some_and(|parameter| parameter.contains(field))
+        })
+}
+
+/// 各家响应字段写法不一：去掉未知取值的 `service_tier`，把写在 choice 上的 `role`
+/// 补到 `message` 里，再按 async-openai 的结构解析。
+fn chat_response(
+    mut raw: serde_json::Value,
+) -> Result<CreateChatCompletionResponse, serde_json::Error> {
+    let Some(fields) = raw.as_object_mut() else {
+        return serde_json::from_value(raw);
+    };
+    fields.remove("service_tier");
+    if let Some(choices) = fields
+        .get_mut("choices")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for choice in choices {
+            let Some(choice) = choice.as_object_mut() else {
+                continue;
+            };
+            let role = choice
+                .remove("role")
+                .or_else(|| Some(serde_json::json!("assistant")));
+            let Some(message) = choice
+                .get_mut("message")
+                .and_then(serde_json::Value::as_object_mut)
+            else {
+                continue;
+            };
+            if !message.contains_key("role")
+                && let Some(role) = role
+            {
+                message.insert("role".to_owned(), role);
+            }
+        }
+    }
+    serde_json::from_value(raw)
 }
 
 /// 日志里的原始响应最多留这么多字符。
@@ -242,6 +380,21 @@ fn parse_reasoning_effort(value: &str) -> Option<ReasoningEffort> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_openai::error::{ApiError, ApiErrorResponse};
+    use reqwest::StatusCode;
+
+    fn api_error(status: u16, message: &str) -> OpenAIError {
+        OpenAIError::ApiError(ApiErrorResponse {
+            status_code: StatusCode::from_u16(status).unwrap(),
+            api_error: ApiError {
+                message: message.to_owned(),
+                r#type: None,
+                param: None,
+                code: None,
+                misalignment: None,
+            },
+        })
+    }
 
     #[test]
     fn reasoning_effort_parses_known_values_and_ignores_the_rest() {
@@ -292,6 +445,83 @@ mod tests {
     fn session_id_is_stable_within_the_process() {
         assert_eq!(*SESSION_ID, *SESSION_ID);
         assert_eq!(SESSION_ID.len(), 36);
+    }
+
+    #[test]
+    fn temperature_is_quantized_to_two_decimals() {
+        let mut body = serde_json::json!({ "temperature": f64::from(TEMPERATURE) });
+        quantize_temperature(&mut body);
+        assert_eq!(body["temperature"].as_f64(), Some(0.3));
+        assert_eq!(body["temperature"].to_string(), "0.3");
+    }
+
+    #[test]
+    fn thinking_rejection_is_detected_without_matching_temperature_errors() {
+        assert!(rejects_thinking_control(&api_error(
+            400,
+            "该模型始终思考，不支持关闭思考"
+        )));
+        assert!(rejects_thinking_control(&api_error(
+            422,
+            "This model will always think and cannot disable reasoning"
+        )));
+        assert!(!rejects_thinking_control(&api_error(
+            400,
+            "temperature参数非法：限制小数点[2]位 (code 1210)"
+        )));
+        assert!(!rejects_thinking_control(&api_error(401, "该模型始终思考")));
+    }
+
+    #[test]
+    fn stripping_thinking_removes_both_switches() {
+        let mut body = serde_json::json!({
+            "reasoning_effort": "none",
+            "thinking": {"type": "disabled"},
+            "temperature": 0.3,
+        });
+        assert!(strip_thinking_params(&mut body));
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("thinking").is_none());
+        assert_eq!(body["temperature"], 0.3);
+        assert!(!strip_thinking_params(&mut body));
+    }
+
+    #[test]
+    fn reply_format_rejection_is_detected_from_standard_and_string_errors() {
+        assert!(rejects_reply_format(&api_error(
+            400,
+            "response_format is not supported"
+        )));
+        assert!(rejects_reply_format(&OpenAIError::JSONDeserialize(
+            serde_json::from_str::<()>("").unwrap_err(),
+            r#"{"error":"'response_format.type' must be 'json_schema' or 'text'"}"#.to_owned(),
+        )));
+        assert!(!rejects_reply_format(&api_error(
+            400,
+            "temperature参数非法"
+        )));
+    }
+
+    #[test]
+    fn response_tolerates_choice_role_and_unknown_service_tier() {
+        let raw = serde_json::json!({
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "local",
+            "service_tier": "asap",
+            "choices": [{
+                "index": 0,
+                "message": { "content": "{\"ok\":true}" },
+                "role": "assistant",
+                "finish_reason": "stop"
+            }]
+        });
+        let response = chat_response(raw).unwrap();
+        assert_eq!(
+            response.choices[0].message.content.as_deref(),
+            Some("{\"ok\":true}")
+        );
     }
 
     /// 真发一个请求到本地端口，看 OpenCode 客户端带了会话头、默认客户端没带。

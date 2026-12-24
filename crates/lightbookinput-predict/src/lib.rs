@@ -10,6 +10,7 @@ mod config;
 mod connection;
 mod error;
 mod prompt;
+mod reply;
 mod worker;
 
 pub use cloud_predictor::CloudPredictor;

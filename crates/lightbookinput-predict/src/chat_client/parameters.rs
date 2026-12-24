@@ -117,9 +117,12 @@ impl RequestParameters {
             ]
             .iter()
             .any(|phrase| plain.contains(phrase));
-            if !field_rejected && body.get("max_tokens").is_some() {
+            if !field_rejected {
                 return false;
             }
+        }
+        if body.get(*parameter).is_none() {
+            return false;
         }
         let previous = self.rejected.fetch_or(*flag, Ordering::Relaxed);
         if previous & *flag != 0 {
@@ -127,6 +130,11 @@ impl RequestParameters {
         }
         self.apply(body);
         true
+    }
+
+    pub fn disable_thinking(&self) {
+        self.rejected
+            .fetch_or(REASONING_EFFORT | THINKING, Ordering::Relaxed);
     }
 }
 
@@ -212,6 +220,62 @@ mod tests {
             &mut body
         ));
         assert_eq!(body["max_tokens"], 200);
+        assert_eq!(body["temperature"], 0.3);
+    }
+
+    #[test]
+    fn removed_parameters_are_not_retried_again() {
+        let parameters = RequestParameters::default();
+        let mut body = serde_json::json!({"max_tokens": 200, "temperature": 0.3});
+        let error = api_error(
+            400,
+            "Unsupported parameter: temperature",
+            Some("temperature"),
+        );
+        assert!(parameters.reject(&error, &mut body));
+        assert!(!parameters.reject(&error, &mut body));
+    }
+
+    #[test]
+    fn absent_parameters_are_not_retried() {
+        let parameters = RequestParameters::default();
+        let mut body = serde_json::json!({"max_tokens": 200});
+        assert!(!parameters.reject(
+            &api_error(
+                400,
+                "Unsupported parameter: temperature",
+                Some("temperature")
+            ),
+            &mut body
+        ));
+        assert_eq!(body["max_tokens"], 200);
+    }
+
+    #[test]
+    fn invalid_max_tokens_value_is_not_rewritten() {
+        let parameters = RequestParameters::default();
+        for message in [
+            "max_tokens must be less than remaining context",
+            "Unsupported value for max_tokens",
+        ] {
+            let mut body = serde_json::json!({"max_tokens": 200});
+            assert!(!parameters.reject(&api_error(400, message, Some("max_tokens")), &mut body));
+            assert_eq!(body["max_tokens"], 200);
+        }
+    }
+
+    #[test]
+    fn disabling_thinking_removes_both_switches() {
+        let parameters = RequestParameters::default();
+        parameters.disable_thinking();
+        let mut body = serde_json::json!({
+            "reasoning_effort": "none",
+            "thinking": {"type": "disabled"},
+            "temperature": 0.3,
+        });
+        parameters.apply(&mut body);
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("thinking").is_none());
         assert_eq!(body["temperature"], 0.3);
     }
 }

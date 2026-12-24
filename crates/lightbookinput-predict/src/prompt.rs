@@ -3,6 +3,8 @@
 use lightbookinput_core::{CloudWord, PredictionKind, PredictionRequest};
 use serde::{Deserialize, Serialize};
 
+use crate::reply::{self, ReplySchema};
+
 /// 系统提示。语言跟随上下文，不限定中文。
 pub const SYSTEM_PROMPT: &str = "\
 你是一个拼音输入法的云端联想引擎。用户正在打拼音，还没选词。你会收到一段 JSON：\
@@ -49,6 +51,34 @@ pub fn system_prompt(request: &PredictionRequest) -> &'static str {
     match request.kind {
         PredictionKind::Compose => SYSTEM_PROMPT,
         PredictionKind::Question => QUESTION_SYSTEM_PROMPT,
+    }
+}
+
+/// 联想或问字回复的 JSON 形状。
+pub fn reply_schema(request: &PredictionRequest) -> ReplySchema {
+    let word = reply::object(
+        serde_json::json!({
+            "text": { "type": "string" },
+            "pinyin": { "type": "string" },
+        }),
+        &["text", "pinyin"],
+    );
+    let words = serde_json::json!({ "type": "array", "items": word });
+    match request.kind {
+        PredictionKind::Compose => ReplySchema::new(
+            "compose",
+            reply::object(
+                serde_json::json!({
+                    "words": words,
+                    "sentence": { "type": ["string", "null"] },
+                }),
+                &["words", "sentence"],
+            ),
+        ),
+        PredictionKind::Question => ReplySchema::new(
+            "question",
+            reply::object(serde_json::json!({ "answers": words }), &["answers"]),
+        ),
     }
 }
 
@@ -149,7 +179,7 @@ struct RawWord {
 
 /// 解析模型回复：去空、去重、去换行，截到 `max_items`。不要与本地首选相同的词，也不要没给拼音的词。
 pub fn parse_reply(content: &str, request: &PredictionRequest) -> Reply {
-    let raw: RawReply = match serde_json::from_str(content.trim()) {
+    let raw: RawReply = match serde_json::from_str(reply::unfenced(content)) {
         Ok(raw) => raw,
         Err(_) => return Reply::default(),
     };
@@ -340,5 +370,30 @@ mod tests {
             parse_reply(r#"{"foo": 1}"#, &request("zt", false)),
             Reply::default()
         );
+    }
+
+    #[test]
+    fn fenced_replies_are_parsed() {
+        let reply = "```json\n{\"words\": [{\"text\": \"账套\", \"pinyin\": \"zhang tao\"}], \"sentence\": null}\n```";
+        let parsed = parse_reply(reply, &request("zhang'tao", false));
+        assert_eq!(parsed.words.len(), 1);
+        assert_eq!(parsed.words[0].text, "账套");
+    }
+
+    #[test]
+    fn reply_schemas_match_the_prompt_shape() {
+        let compose = reply_schema(&request("zhang'tao", true));
+        assert_eq!(compose.name, "compose");
+        assert_eq!(
+            compose.schema["required"],
+            serde_json::json!(["words", "sentence"])
+        );
+        assert_eq!(compose.schema["additionalProperties"], false);
+
+        let mut question = request("san'ge'mu", false);
+        question.kind = PredictionKind::Question;
+        let schema = reply_schema(&question);
+        assert_eq!(schema.name, "question");
+        assert_eq!(schema.schema["required"], serde_json::json!(["answers"]));
     }
 }

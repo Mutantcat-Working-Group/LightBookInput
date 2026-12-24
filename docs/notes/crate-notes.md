@@ -88,13 +88,19 @@ TSV 解析、查询与生成工具把 `lue` / `nue` 统一成 `lve` / `nve`。
 - `CloudPredictor`：`Predictor` trait 的网络实现（async-openai，OpenAI 兼容接口，默认 DeepSeek），后台线程防抖 / 缓存 / 超时，`submit` / `poll` 非阻塞。
   `PredictConfig` 是配置的 `[predict]` 分节。只在组句中联想，一次请求给云端词（容错校验后补进候选第一页末尾 `[predict] slots` 格，缺省 2，不预留不占位，
   前面的本地候选不挪；排布在 Core `CandidateLayout`）和整句补全（preedit 右侧，Tab）；上屏后不联想，本地历史不进请求。
+  同一时刻最多一条在途请求；新请求到达时撤销正在飞的组句 / 问字任务，旧回复不投递也不进缓存。
   简拼（半数以上音节是缩写）的请求 `max_items = 0`，只求整句补全（`prediction::mostly_abbreviated`）：按声母凑出来的词大多是生造词，
   拼音校验又按首字母序列匹配放行缩写，拦不住；问字模式的答案不受这条限制。
+- 接口兼容：被 400 / 422 明确拒绝的可选参数按接口记住并降级，`max_tokens` 换成 `max_completion_tokens`（预留 4096 推理额度），
+  温度与思考参数被拒就删掉；「始终思考」的模型拒绝关思考时同时去掉 `reasoning_effort` 与 `thinking` 并记住。
+  `response_format` 按 `json_object` → `json_schema` → 不配置降级并记住，请求温度修成两位小数；
+  回复解析兼容 Markdown 代码块围栏、写在 choice 上的 `role` 与未知取值的 `service_tier`。
 - 问字键（缺省 `u`）开头是问字模式（`PredictionKind::Question`，答案带读音、不校验拼音），`?` 开头要 `ModeKeys::question_mark` 开着才算（配置 `[shortcut] question_mark`，缺省关，壳用 `Engine::takes_question_mark` 决定空缓冲区的 `?` 是入口还是标点）。
 
 ## crates/lightbookinput-format
 
 `.qj` 数据容器（`Container` mmap 读、`Writer` 写、`Table<T>` / `Text` 零拷贝视图、`hash` 可落盘哈希索引、`Metadata` 名称 / 许可证 / 署名）。
+打开时分节表长度用带检查的运算校验，损坏文件里的超大分节数不会在 32 位目标上溢出。
 词库与语言模型都能 `write_qj` / 从 `.qj` 打开，启动 50 ms；`cargo run --release -p lightbookinput-dict-convert -- pack dict|lm --name … --license …`
 生成 `data/generated/{dict,lm}.qj`，`bundle.sh` 在 TSV 更新时自动重打并只把 `.qj` 打进包。设计见 `docs/design/architecture.md`「数据文件：`.qj` 容器」。
 
