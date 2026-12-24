@@ -70,8 +70,14 @@ impl Container {
             });
         }
         let count = header.section_count as usize;
+        let table_size = count
+            .checked_mul(SectionEntry::SIZE)
+            .ok_or(FormatError::Truncated)?;
+        let table_end = Header::SIZE
+            .checked_add(table_size)
+            .ok_or(FormatError::Truncated)?;
         let table_bytes = map
-            .get(Header::SIZE..Header::SIZE + count * SectionEntry::SIZE)
+            .get(Header::SIZE..table_end)
             .ok_or(FormatError::Truncated)?;
         let entries =
             <[SectionEntry]>::ref_from_bytes(table_bytes).map_err(|_| FormatError::Truncated)?;
@@ -209,6 +215,23 @@ mod tests {
         assert!(matches!(
             Container::open(&garbage.0, Kind::Dictionary),
             Err(FormatError::BadMagic)
+        ));
+    }
+
+    #[test]
+    fn rejects_a_section_table_whose_length_overflows() {
+        let path = tempfile_path::TempPath::new("overflow");
+        let header = Header {
+            magic: MAGIC,
+            version: FORMAT_VERSION,
+            kind: Kind::Dictionary.code(),
+            section_count: u32::MAX,
+            reserved: [0; 16],
+        };
+        std::fs::write(&path.0, zerocopy::IntoBytes::as_bytes(&header)).unwrap();
+        assert!(matches!(
+            Container::open(&path.0, Kind::Dictionary),
+            Err(FormatError::Truncated)
         ));
     }
 
