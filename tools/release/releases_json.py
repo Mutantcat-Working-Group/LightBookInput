@@ -59,11 +59,17 @@ CHANNELS = ("alpha", "beta", "rc", "stable")
 SCHEMA_VERSION = 1
 
 # 安装包文件名 → 平台、架构说明（给人看）、CPU（给程序比对）；不匹配的附件不进列表。
-# 0.1.3 起文件名是 lightbookinput-<版本>-<平台>-<cpu>[-setup].<扩展名>，后三条认 0.1.2 及更早的旧名。
+# 0.1.3 起文件名是 lightbookinput-<版本>-<平台>-<cpu>[-setup].<扩展名>，最后三条认 0.1.2 及更早的旧名。
+# package.yml 出可直接安装的 dmg / AppImage / Windows x86 与 x86_64 setup；
+# release.yml 出带更新索引的 pkg / tar.gz / Windows x86_64 setup，两种流水线的产物都要认。
 ASSET_KINDS = [
+    (re.compile(r"^lightbookinput-.+-macos-arm64\.dmg$"), "macos", "Apple Silicon", "arm64"),
+    (re.compile(r"^lightbookinput-.+-macos-x86_64\.dmg$"), "macos", "Intel", "x86_64"),
     (re.compile(r"^lightbookinput-.+-macos-arm64\.pkg$"), "macos", "Apple Silicon", "arm64"),
     (re.compile(r"^lightbookinput-.+-macos-x86_64\.pkg$"), "macos", "Intel", "x86_64"),
     (re.compile(r"^lightbookinput-.+-windows-x86_64-setup\.exe$"), "windows", "x64", "x86_64"),
+    (re.compile(r"^lightbookinput-.+-windows-x86-setup\.exe$"), "windows", "x86", "x86"),
+    (re.compile(r"^lightbookinput-.+-linux-x86_64\.AppImage$"), "linux", "x64 AppImage", "x86_64"),
     (re.compile(r"^lightbookinput-.+-linux-x86_64\.tar\.gz$"), "linux", "x64", "x86_64"),
     (re.compile(r"^LightBookInput-.+-arm64\.pkg$"), "macos", "Apple Silicon", "arm64"),
     (re.compile(r"^LightBookInput-.+-x86_64\.pkg$"), "macos", "Intel", "x86_64"),
